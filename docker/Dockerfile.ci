@@ -1,0 +1,6 @@
+FROM libretranslate/libretranslate:v1.10.0@sha256:6cf78d417741c979a12ba4f9731284b1e66066dc090c8c810174a442e0926ba2
+
+ARG LT_LANGUAGES=en,es
+ENV LT_LOAD_ONLY=${LT_LANGUAGES}
+
+RUN ./venv/bin/python scripts/install_models.py --load_only_lang_codes "${LT_LANGUAGES}"

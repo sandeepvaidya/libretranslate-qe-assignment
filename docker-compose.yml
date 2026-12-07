@@ -1,0 +1,29 @@
+services:
+  libretranslate:
+    image: libretranslate/libretranslate:v1.10.0@sha256:6cf78d417741c979a12ba4f9731284b1e66066dc090c8c810174a442e0926ba2
+    container_name: libretranslate-qe
+    ports:
+      - "5000:5000"
+    environment:
+      LT_LOAD_ONLY: en,es
+      LT_API_KEYS: "true"
+      LT_API_KEYS_DB_PATH: /app/db/api_keys.db
+      LT_REQUIRE_API_KEY_ORIGIN: "^https://translate\\.internal\\.example$$"
+      LT_CHAR_LIMIT: "500"
+      LT_BATCH_LIMIT: "5"
+      LT_REQ_LIMIT: "30"
+      LT_DISABLE_WEB_UI: "true"
+      LT_DISABLE_FILES_TRANSLATION: "true"
+    volumes:
+      - lt_models:/home/libretranslate/.local:rw
+      - lt_db:/app/db
+    healthcheck:
+      test: ["CMD-SHELL", "./venv/bin/python scripts/healthcheck.py"]
+      interval: 10s
+      timeout: 4s
+      retries: 60
+      start_period: 30s
+
+volumes:
+  lt_models:
+  lt_db:

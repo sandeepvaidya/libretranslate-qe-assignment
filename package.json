@@ -1,0 +1,23 @@
+{
+  "name": "libretranslate-qe-assignment",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Black-box HTTP tests for a LibreTranslate multi-tenant translation gateway",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "lt:up": "docker compose up -d --wait",
+    "lt:down": "docker compose down",
+    "lt:keys": "node scripts/create-api-keys.mjs",
+    "test": "playwright test",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.58.0",
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "zod": "^4.6.7"
+  }
+}

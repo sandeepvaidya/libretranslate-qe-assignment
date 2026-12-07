@@ -1,0 +1,16 @@
+services:
+  libretranslate:
+    environment:
+      LT_REQ_LIMIT_STORAGE: redis://redis:6379/0
+      LT_SHARED_STORAGE: redis://redis:6379/1
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: libretranslate-qe-redis
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 15

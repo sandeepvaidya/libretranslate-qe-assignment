@@ -1,0 +1,87 @@
+name: API tests
+
+on:
+  pull_request:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+env:
+  LT_IMAGE: ghcr.io/${{ github.repository }}/libretranslate-ci:en-es-v1.10.0
+
+jobs:
+  model-image:
+    name: Build pre-baked model image (only when its inputs change)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ env.LT_IMAGE }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: exists
+        run: docker manifest inspect "$LT_IMAGE" > /dev/null 2>&1 && echo "found=true" >> "$GITHUB_OUTPUT" || echo "found=false" >> "$GITHUB_OUTPUT"
+      - if: steps.exists.outputs.found == 'false' || github.event_name == 'schedule'
+        run: |
+          docker build -f docker/Dockerfile.ci --build-arg LT_LANGUAGES=en,es -t "$LT_IMAGE" .
+          docker push "$LT_IMAGE"
+
+  api-tests:
+    name: Black-box API tests
+    needs: model-image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Start LibreTranslate from the pre-baked image
+        run: |
+          docker run -d --name lt -p 5000:5000 \
+            -e LT_LOAD_ONLY=en,es -e LT_API_KEYS=true -e LT_API_KEYS_DB_PATH=/app/db/api_keys.db \
+            -e LT_REQUIRE_API_KEY_ORIGIN='^https://translate\.internal\.example$' \
+            -e LT_CHAR_LIMIT=500 -e LT_BATCH_LIMIT=5 -e LT_REQ_LIMIT=30 \
+            -e LT_DISABLE_WEB_UI=true -e LT_DISABLE_FILES_TRANSLATION=true \
+            "${{ needs.model-image.outputs.image }}"
+      - name: Create throwaway API keys
+        run: |
+          for i in $(seq 1 60); do curl -fs localhost:5000/health && break; sleep 2; done
+          TENANT_KEY=$(uuidgen); LIMITED_KEY=$(uuidgen)
+          docker exec lt ./venv/bin/ltmanage keys add --key "$TENANT_KEY" 1000
+          docker exec lt ./venv/bin/ltmanage keys add --key "$LIMITED_KEY" 3
+          echo "::add-mask::$TENANT_KEY"; echo "::add-mask::$LIMITED_KEY"
+          {
+            echo "LT_API_KEY=$TENANT_KEY"
+            echo "LT_RATE_LIMITED_API_KEY=$LIMITED_KEY"
+            echo "LT_RATE_LIMITED_KEY_LIMIT=3"
+            echo "LT_BATCH_LIMIT=5"
+          } >> "$GITHUB_ENV"
+      - run: pnpm typecheck
+      - run: pnpm test
+      - if: failure()
+        run: docker logs lt
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 7
