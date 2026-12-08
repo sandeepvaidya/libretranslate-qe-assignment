@@ -31,6 +31,11 @@ test.describe("API key enforcement", () => {
     await expectJson(await lt.translateForm(request), 200, translationSchema);
   });
 
+  test("accepts a valid API key in the URL query string of a form request", async ({ lt }) => {
+    const response = await lt.translateForm(request, { apiKey: null, params: { api_key: env.apiKey } });
+    await expectJson(response, 200, translationSchema);
+  });
+
   test("still requires a key when the client sends the exempt Origin header", async ({ lt }) => {
     test.fail(
       true,

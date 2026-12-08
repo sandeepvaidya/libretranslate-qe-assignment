@@ -3,7 +3,7 @@
 Black-box HTTP tests for LibreTranslate deployed as an internal, multi-tenant translation
 gateway, plus an architectural brief for running it in production.
 
-**Result:** 32 tests run against a live instance in about 6 seconds and all pass (see
+**Result:** 33 tests run against a live instance in about 7 seconds and all pass (see
 [Execution proof](#execution-proof)). Six of them are marked as **known gaps**: they assert the
 behaviour an enterprise gateway needs, are expected to fail today, and turn red the day the
 behaviour changes. The most serious gaps are:
@@ -13,7 +13,7 @@ behaviour changes. The most serious gaps are:
 | GAP-3 | High | A tenant limited to 3 requests/min got **9 of 30** through. Limiter counters live in each gunicorn worker's memory (`memory://`), so a pod allows roughly workers × limit, and a cluster allows workers × replicas × limit. Fixed by configuration: with `LT_REQ_LIMIT_STORAGE=redis://…` exactly 3 of 30 succeeded. |
 | GAP-1 | High | `LT_REQUIRE_API_KEY_ORIGIN` exempts any request whose `Origin` header matches the regex. A `curl` call that sends that header gets translations **without an API key**. |
 | DEFECT-1 / DEFECT-2 | Medium | Invalid input returns **HTTP 500** instead of 400: `alternatives: "abc"` hits an unguarded `int()`, and `q: 12345` reaches `len()`. Any tenant can create 5xx noise and error-budget burn at will. |
-| GAP-2 | Medium | API keys are only accepted in the request body or query string, never in a header such as `Authorization`. Keys end up in access logs, proxy logs and APM payload captures. |
+| GAP-2 | Medium | API keys are only accepted in the request body or, for non-JSON requests, the URL query string, never in a header such as `Authorization`. Keys end up in access logs, proxy logs and APM payload captures. |
 | GAP-4 | Low | `429` responses carry no `Retry-After` or `RateLimit-*` headers, so well-behaved clients cannot back off correctly. |
 
 Other observations that are not marked as gaps, because the current behaviour is arguably
@@ -148,7 +148,7 @@ tests/
 | Area | What is asserted |
 |---|---|
 | Contract (`@smoke`) | `/health` is `{"status":"ok"}`; `/frontend/settings` shows keys are required and a positive char limit; `/languages` offers en→es; `/translate` and `/detect` responses match their schemas; `source=auto` adds `detectedLanguage`. |
-| API keys | Missing key → `400`; unknown key → `403 Invalid API key`; `/detect` is protected the same way; a valid key works with JSON and with form-encoded bodies. Known gaps: GAP-1 (Origin bypass) and GAP-2 (no header-based key). |
+| API keys | Missing key → `400`; unknown key → `403 Invalid API key`; `/detect` is protected the same way; a valid key works with JSON and with form-encoded bodies, and in the URL query string of a form request (on a JSON request the server ignores a key in the URL). Known gaps: GAP-1 (Origin bypass) and GAP-2 (no header-based key). |
 | Payload boundaries | Exactly `charLimit` → `200` and `charLimit + 1` → `400`, also with 4-byte emoji, which proves code points are counted rather than UTF-16 units; batch at limit → `200` with one result per item; batch over limit → `400`; the char limit applies per batch item; missing `q`/`source`/`target`, unsupported language, unsupported format, malformed JSON and non-object JSON → `400` with a JSON error body. Known defects: DEFECT-1 and DEFECT-2 (`500` on bad types). |
 | Rate limits | A tenant over its limit gets `429` with a `Slowdown:` JSON error; another tenant is not affected. Known gaps: GAP-3 (more successes than the limit) and GAP-4 (no `Retry-After`). |
 
@@ -266,45 +266,46 @@ passed.
 > libretranslate-qe-assignment@1.0.0 test C:\Users\sandeep.vaidya\libretranslate-qe-assignment
 > playwright test
 
-LibreTranslate at http://localhost:5000 is ready (0.2s).
+LibreTranslate at http://localhost:5000 is ready (0.1s).
 
-Running 32 tests using 2 workers
+Running 33 tests using 2 workers
 
-  ok  2 tests\api-keys.spec.ts:8:3 › API key enforcement › rejects a request without an API key (82ms)
-  ok  3 tests\api-keys.spec.ts:13:3 › API key enforcement › rejects an unknown API key with 403 (20ms)
-  ok  4 tests\api-keys.spec.ts:22:3 › API key enforcement › protects /detect with the same key check (12ms)
-  ok  1 tests\contract.spec.ts:12:3 › API contract › GET /health reports ok @smoke (137ms)
-  ok  6 tests\contract.spec.ts:16:3 › API contract › GET /frontend/settings shows API keys are enforced and text is limited @smoke (38ms)
-  ok  7 tests\contract.spec.ts:23:3 › API contract › GET /languages offers the en to es pair @smoke (19ms)
-  ok  8 tests\contract.spec.ts:29:3 › API contract › POST /translate returns translated text @smoke (655ms)
-  ok  9 tests\contract.spec.ts:40:3 › API contract › POST /translate with source=auto reports the detected language @smoke (653ms)
-  ok  5 tests\api-keys.spec.ts:26:3 › API key enforcement › accepts a valid API key in a JSON body (2.0s)
-  ok 11 tests\api-keys.spec.ts:30:3 › API key enforcement › accepts a valid API key in a form-encoded body (57ms)
-  x  12 tests\api-keys.spec.ts:34:3 › API key enforcement › still requires a key when the client sends the exempt Origin header (25ms)
-  x  13 tests\api-keys.spec.ts:47:3 › API key enforcement › accepts the API key in an Authorization header (20ms)
-  ok 10 tests\contract.spec.ts:49:3 › API contract › POST /detect returns language candidates with confidence @smoke (1.1s)
-  ok 15 tests\rate-limit.spec.ts:36:3 › Per-tenant rate limiting › throttles a tenant that exceeds its per-minute limit with 429 (2ms)
-  ok 16 tests\rate-limit.spec.ts:44:3 › Per-tenant rate limiting › does not throttle another tenant when one tenant is limited (9ms)
-Rate-limit burst: 9/30 succeeded with a limit of 3: 200 200 200 200 200 429 200 200 429 429 429 200 200 429 429 429 429 429 429 429 429 429 429 429 429 429 429 429 429 429
-  x  17 tests\rate-limit.spec.ts:48:3 › Per-tenant rate limiting › never allows more successful requests than the tenant's limit (2ms)
-  x  18 tests\rate-limit.spec.ts:62:3 › Per-tenant rate limiting › tells throttled clients when to retry (1ms)
-  ok 14 tests\payload-boundaries.spec.ts:11:3 › Payload boundaries › accepts text exactly at the character limit (1.9s)
-  ok 19 tests\payload-boundaries.spec.ts:20:3 › Payload boundaries › rejects text one character over the limit (23ms)
-  ok 20 tests\payload-boundaries.spec.ts:30:3 › Payload boundaries › counts Unicode code points, not UTF-16 units, against the limit (33ms)
-  ok 21 tests\payload-boundaries.spec.ts:42:3 › Payload boundaries › accepts a batch at the batch limit and returns one result per item (112ms)
-  ok 22 tests\payload-boundaries.spec.ts:53:3 › Payload boundaries › rejects a batch one item over the batch limit (20ms)
-  ok 23 tests\payload-boundaries.spec.ts:59:3 › Payload boundaries › applies the character limit per batch item, not per request (25ms)
-  ok 24 tests\payload-boundaries.spec.ts:71:5 › Payload boundaries › rejects a request missing the q parameter (10ms)
-  ok 25 tests\payload-boundaries.spec.ts:71:5 › Payload boundaries › rejects a request missing the source parameter (9ms)
-  ok 26 tests\payload-boundaries.spec.ts:71:5 › Payload boundaries › rejects a request missing the target parameter (10ms)
-  ok 27 tests\payload-boundaries.spec.ts:79:3 › Payload boundaries › rejects an unsupported target language (20ms)
-  ok 28 tests\payload-boundaries.spec.ts:88:3 › Payload boundaries › rejects an unsupported text format (10ms)
-  ok 29 tests\payload-boundaries.spec.ts:96:3 › Payload boundaries › rejects malformed JSON with a JSON error body (10ms)
-  ok 30 tests\payload-boundaries.spec.ts:100:3 › Payload boundaries › rejects a JSON body that is not an object (10ms)
-  x  31 tests\payload-boundaries.spec.ts:105:3 › Payload boundaries › rejects a non-numeric alternatives value with 400 (47ms)
-  x  32 tests\payload-boundaries.spec.ts:114:3 › Payload boundaries › rejects a non-string q value with 400 (59ms)
+  ok  1 tests\contract.spec.ts:12:3 › API contract › GET /health reports ok @smoke (42ms)
+  ok  3 tests\contract.spec.ts:16:3 › API contract › GET /frontend/settings shows API keys are enforced and text is limited @smoke (25ms)
+  ok  4 tests\contract.spec.ts:23:3 › API contract › GET /languages offers the en to es pair @smoke (14ms)
+  ok  2 tests\api-keys.spec.ts:8:3 › API key enforcement › rejects a request without an API key (81ms)
+  ok  5 tests\contract.spec.ts:29:3 › API contract › POST /translate returns translated text @smoke (457ms)
+  ok  6 tests\api-keys.spec.ts:13:3 › API key enforcement › rejects an unknown API key with 403 (457ms)
+  ok  8 tests\api-keys.spec.ts:22:3 › API key enforcement › protects /detect with the same key check (16ms)
+  ok  9 tests\api-keys.spec.ts:26:3 › API key enforcement › accepts a valid API key in a JSON body (45ms)
+  ok 10 tests\api-keys.spec.ts:30:3 › API key enforcement › accepts a valid API key in a form-encoded body (18ms)
+  ok 11 tests\api-keys.spec.ts:34:3 › API key enforcement › accepts a valid API key in the URL query string of a form request (14ms)
+  x  12 tests\api-keys.spec.ts:39:3 › API key enforcement › still requires a key when the client sends the exempt Origin header (14ms)
+  x  13 tests\api-keys.spec.ts:52:3 › API key enforcement › accepts the API key in an Authorization header (12ms)
+  ok 14 tests\payload-boundaries.spec.ts:11:3 › Payload boundaries › accepts text exactly at the character limit (981ms)
+  ok 15 tests\payload-boundaries.spec.ts:20:3 › Payload boundaries › rejects text one character over the limit (33ms)
+  ok 16 tests\payload-boundaries.spec.ts:30:3 › Payload boundaries › counts Unicode code points, not UTF-16 units, against the limit (40ms)
+  ok 17 tests\payload-boundaries.spec.ts:42:3 › Payload boundaries › accepts a batch at the batch limit and returns one result per item (152ms)
+  ok 18 tests\payload-boundaries.spec.ts:53:3 › Payload boundaries › rejects a batch one item over the batch limit (34ms)
+  ok 19 tests\payload-boundaries.spec.ts:59:3 › Payload boundaries › applies the character limit per batch item, not per request (21ms)
+  ok 20 tests\payload-boundaries.spec.ts:71:5 › Payload boundaries › rejects a request missing the q parameter (14ms)
+  ok 21 tests\payload-boundaries.spec.ts:71:5 › Payload boundaries › rejects a request missing the source parameter (12ms)
+  ok 22 tests\payload-boundaries.spec.ts:71:5 › Payload boundaries › rejects a request missing the target parameter (153ms)
+  ok 23 tests\payload-boundaries.spec.ts:79:3 › Payload boundaries › rejects an unsupported target language (239ms)
+  ok 24 tests\payload-boundaries.spec.ts:88:3 › Payload boundaries › rejects an unsupported text format (12ms)
+  ok 25 tests\payload-boundaries.spec.ts:96:3 › Payload boundaries › rejects malformed JSON with a JSON error body (10ms)
+  ok 26 tests\payload-boundaries.spec.ts:100:3 › Payload boundaries › rejects a JSON body that is not an object (14ms)
+  x  27 tests\payload-boundaries.spec.ts:105:3 › Payload boundaries › rejects a non-numeric alternatives value with 400 (22ms)
+  x  28 tests\payload-boundaries.spec.ts:114:3 › Payload boundaries › rejects a non-string q value with 400 (12ms)
+  ok  7 tests\contract.spec.ts:40:3 › API contract › POST /translate with source=auto reports the detected language @smoke (2.8s)
+  ok 30 tests\contract.spec.ts:49:3 › API contract › POST /detect returns language candidates with confidence @smoke (1.1s)
+  ok 29 tests\rate-limit.spec.ts:36:3 › Per-tenant rate limiting › throttles a tenant that exceeds its per-minute limit with 429 (2ms)
+  ok 31 tests\rate-limit.spec.ts:44:3 › Per-tenant rate limiting › does not throttle another tenant when one tenant is limited (14ms)
+Rate-limit burst: 12/30 succeeded with a limit of 3: 200 200 200 429 429 429 200 200 200 429 429 429 429 200 200 429 200 200 200 200 429 429 429 429 429 429 429 429 429 429
+  x  32 tests\rate-limit.spec.ts:48:3 › Per-tenant rate limiting › never allows more successful requests than the tenant's limit (1ms)
+  x  33 tests\rate-limit.spec.ts:62:3 › Per-tenant rate limiting › tells throttled clients when to retry (0ms)
 
-  32 passed (6.3s)
+  33 passed (7.0s)
 ```
 
 GAP-3 fix check, using the Redis-backed limiter

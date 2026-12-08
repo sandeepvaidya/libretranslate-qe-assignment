@@ -6,6 +6,7 @@ type Body = Record<string, unknown>;
 type RequestOptions = {
   apiKey?: string | null;
   headers?: Record<string, string>;
+  params?: Record<string, string>;
 };
 
 export function libreTranslateClient(request: APIRequestContext) {
@@ -18,8 +19,8 @@ export function libreTranslateClient(request: APIRequestContext) {
     languages: () => request.get("/languages"),
     translate: (body: Body, { apiKey, headers }: RequestOptions = {}) =>
       request.post("/translate", { data: withKey(body, apiKey), headers }),
-    translateForm: (form: Record<string, string>, { apiKey }: RequestOptions = {}) =>
-      request.post("/translate", { form: withKey(form, apiKey) as Record<string, string> }),
+    translateForm: (form: Record<string, string>, { apiKey, params }: RequestOptions = {}) =>
+      request.post("/translate", { form: withKey(form, apiKey) as Record<string, string>, params }),
     detect: (body: Body, { apiKey, headers }: RequestOptions = {}) =>
       request.post("/detect", { data: withKey(body, apiKey), headers }),
     postRawJson: (path: string, rawBody: string) =>
